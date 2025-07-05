@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>过期产品监管系统</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/element-plus/dist/index.full.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css">
+    <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+    <style>
+        .header {
+            background-color: #409EFF;
+            color: white;
+            padding: 1rem;
+            margin-bottom: 2rem;
+        }
+        .stats-card {
+            margin-bottom: 1rem;
+        }
+        .product-card {
+            margin-bottom: 1rem;
+        }
+        .expired {
+            border-left: 4px solid #F56C6C;
+        }
+        .expiring-soon {
+            border-left: 4px solid #E6A23C;
+        }
+        .active {
+            border-left: 4px solid #67C23A;
+        }
+        .upload-area {
+            border: 2px dashed #409EFF;
+            border-radius: 8px;
+            padding: 2rem;
+            text-align: center;
+            margin-bottom: 1rem;
+        }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div class="header">
+            <h1>过期产品监管系统</h1>
+            <p>管理蛋糕店散装食品的过期时间</p>
+        </div>
+        
+        <div style="padding: 0 2rem;">
+            <!-- 登录表单 -->
+            <div v-if="!isLoggedIn">
+                <el-card>
+                    <template #header>
+                        <h2>用户登录</h2>
+                    </template>
+                    <el-form @submit.prevent="login">
+                        <el-form-item label="用户名">
+                            <el-input v-model="loginForm.username" placeholder="请输入用户名"></el-input>
+                        </el-form-item>
+                        <el-form-item label="密码">
+                            <el-input v-model="loginForm.password" type="password" placeholder="请输入密码"></el-input>
+                        </el-form-item>
+                        <el-form-item>
+                            <el-button type="primary" @click="login" :loading="loading">登录</el-button>
+                        </el-form-item>
+                    </el-form>
+                </el-card>
+            </div>
+            
+            <!-- 主界面 -->
+            <div v-else>
+                <!-- 导航栏 -->
+                <el-menu mode="horizontal" :default-active="activeTab" @select="handleTabSelect">
+                    <el-menu-item index="dashboard">仪表板</el-menu-item>
+                    <el-menu-item index="products">产品管理</el-menu-item>
+                    <el-menu-item index="add-product">添加产品</el-menu-item>
+                    <el-menu-item style="margin-left: auto;" @click="logout">
+                        <el-icon><User /></el-icon>
+                        退出登录
+                    </el-menu-item>
+                </el-menu>
+                
+                <!-- 仪表板 -->
+                <div v-if="activeTab === 'dashboard'">
+                    <h2>系统概览</h2>
+                    <el-row :gutter="20">
+                        <el-col :span="6">
+                            <el-card class="stats-card">
+                                <div style="text-align: center;">
+                                    <h3>总产品数</h3>
+                                    <div style="font-size: 2rem; color: #409EFF;">{{ stats.total_products }}</div>
+                                </div>
+                            </el-card>
+                        </el-col>
+                        <el-col :span="6">
+                            <el-card class="stats-card">
+                                <div style="text-align: center;">
+                                    <h3>活跃产品</h3>
+                                    <div style="font-size: 2rem; color: #67C23A;">{{ stats.active_products }}</div>
+                                </div>
+                            </el-card>
+                        </el-col>
+                        <el-col :span="6">
+                            <el-card class="stats-card">
+                                <div style="text-align: center;">
+                                    <h3>即将过期</h3>
+                                    <div style="font-size: 2rem; color: #E6A23C;">{{ stats.expiring_soon }}</div>
+                                </div>
+                            </el-card>
+                        </el-col>
+                        <el-col :span="6">
+                            <el-card class="stats-card">
+                                <div style="text-align: center;">
+                                    <h3>已过期</h3>
+                                    <div style="font-size: 2rem; color: #F56C6C;">{{ stats.expired_products }}</div>
+                                </div>
+                            </el-card>
+                        </el-col>
+                    </el-row>
+                    
+                    <h3>即将过期的产品</h3>
+                    <div v-for="product in expiringProducts" :key="product.id">
+                        <el-card class="product-card expiring-soon">
+                            <div>
+                                <h4>{{ product.name }}</h4>
+                                <p>产品编号: {{ product.product_code }}</p>
+                                <p>类别: {{ product.category }}</p>
+                                <p>过期日期: {{ formatDate(product.expiry_date) }}</p>
+                                <el-button type="warning" size="small" @click="consumeProduct(product.id)">
+                                    标记为已消费
+                                </el-button>
+                            </div>
+                        </el-card>
+                    </div>
+                </div>
+                
+                <!-- 产品管理 -->
+                <div v-if="activeTab === 'products'">
+                    <h2>产品管理</h2>
+                    <el-row :gutter="20">
+                        <el-col :span="6">
+                            <el-select v-model="productFilters.status" placeholder="按状态筛选" @change="fetchProducts">
+                                <el-option label="全部" value=""></el-option>
+                                <el-option label="活跃" value="active"></el-option>
+                                <el-option label="已过期" value="expired"></el-option>
+                                <el-option label="已消费" value="consumed"></el-option>
+                            </el-select>
+                        </el-col>
+                        <el-col :span="6">
+                            <el-input v-model="productFilters.category" placeholder="按类别筛选" @change="fetchProducts"></el-input>
+                        </el-col>
+                        <el-col :span="6">
+                            <el-button type="primary" @click="fetchProducts">刷新</el-button>
+                        </el-col>
+                    </el-row>
+                    
+                    <div v-for="product in products" :key="product.id">
+                        <el-card class="product-card" :class="getProductClass(product)">
+                            <div>
+                                <h4>{{ product.name }}</h4>
+                                <p>产品编号: {{ product.product_code }}</p>
+                                <p>类别: {{ product.category }}</p>
+                                <p>生产日期: {{ formatDate(product.production_date) }}</p>
+                                <p>过期日期: {{ formatDate(product.expiry_date) }}</p>
+                                <p>状态: {{ getStatusText(product.status) }}</p>
+                                <el-button-group>
+                                    <el-button type="primary" size="small" @click="viewProduct(product)">查看</el-button>
+                                    <el-button type="warning" size="small" @click="consumeProduct(product.id)" v-if="product.status === 'active'">
+                                        标记为已消费
+                                    </el-button>
+                                    <el-button type="danger" size="small" @click="deleteProduct(product.id)">删除</el-button>
+                                </el-button-group>
+                            </div>
+                        </el-card>
+                    </div>
+                </div>
+                
+                <!-- 添加产品 -->
+                <div v-if="activeTab === 'add-product'">
+                    <h2>添加产品</h2>
+                    <el-form :model="productForm" label-width="120px">
+                        <el-form-item label="产品名称">
+                            <el-input v-model="productForm.name" placeholder="请输入产品名称"></el-input>
+                        </el-form-item>
+                        <el-form-item label="产品编号">
+                            <el-input v-model="productForm.product_code" placeholder="请输入产品编号"></el-input>
+                        </el-form-item>
+                        <el-form-item label="产品类别">
+                            <el-select v-model="productForm.category" placeholder="请选择产品类别">
+                                <el-option label="蛋糕坯子" value="蛋糕坯子"></el-option>
+                                <el-option label="巧克力" value="巧克力"></el-option>
+                                <el-option label="奶油" value="奶油"></el-option>
+                                <el-option label="其他" value="其他"></el-option>
+                            </el-select>
+                        </el-form-item>
+                        <el-form-item label="生产日期">
+                            <el-date-picker v-model="productForm.production_date" type="datetime" placeholder="请选择生产日期"></el-date-picker>
+                        </el-form-item>
+                        <el-form-item label="过期日期">
+                            <el-date-picker v-model="productForm.expiry_date" type="datetime" placeholder="请选择过期日期"></el-date-picker>
+                        </el-form-item>
+                        <el-form-item label="提醒时间">
+                            <el-date-picker v-model="productForm.reminder_date" type="datetime" placeholder="请选择提醒时间"></el-date-picker>
+                        </el-form-item>
+                        
+                        <!-- 图片上传 -->
+                        <el-form-item label="产品图片">
+                            <div class="upload-area">
+                                <el-upload
+                                    :auto-upload="false"
+                                    :show-file-list="false"
+                                    :on-change="handleProductImageChange"
+                                    accept="image/*">
+                                    <el-button type="primary">选择产品图片</el-button>
+                                </el-upload>
+                                <div v-if="productImagePreview">
+                                    <img :src="productImagePreview" style="max-width: 200px; max-height: 200px; margin-top: 10px;">
+                                </div>
+                            </div>
+                        </el-form-item>
+                        
+                        <el-form-item label="标签图片">
+                            <div class="upload-area">
+                                <el-upload
+                                    :auto-upload="false"
+                                    :show-file-list="false"
+                                    :on-change="handleLabelImageChange"
+                                    accept="image/*">
+                                    <el-button type="primary">选择标签图片</el-button>
+                                </el-upload>
+                                <div v-if="labelImagePreview">
+                                    <img :src="labelImagePreview" style="max-width: 200px; max-height: 200px; margin-top: 10px;">
+                                </div>
+                                <el-button type="success" @click="performOCR" v-if="labelImageFile" :loading="ocrLoading">
+                                    OCR识别日期
+                                </el-button>
+                            </div>
+                        </el-form-item>
+                        
+                        <!-- OCR结果 -->
+                        <el-form-item label="OCR识别结果" v-if="ocrResult">
+                            <el-alert :title="ocrResult.text" type="info" style="margin-bottom: 10px;"></el-alert>
+                            <div v-if="ocrResult.production_date">
+                                <p>识别到的生产日期: {{ formatDate(ocrResult.production_date) }}</p>
+                                <el-button size="small" @click="useOCRDate('production')">使用此生产日期</el-button>
+                            </div>
+                            <div v-if="ocrResult.expiry_date">
+                                <p>识别到的过期日期: {{ formatDate(ocrResult.expiry_date) }}</p>
+                                <el-button size="small" @click="useOCRDate('expiry')">使用此过期日期</el-button>
+                            </div>
+                        </el-form-item>
+                        
+                        <el-form-item>
+                            <el-button type="primary" @click="createProduct" :loading="loading">创建产品</el-button>
+                            <el-button @click="resetForm">重置</el-button>
+                        </el-form-item>
+                    </el-form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+        const { ElMessage } = ElementPlus;
+        
+        createApp({
+            data() {
+                return {
+                    isLoggedIn: false,
+                    activeTab: 'dashboard',
+                    loading: false,
+                    ocrLoading: false,
+                    
+                    // 登录表单
+                    loginForm: {
+                        username: '',
+                        password: ''
+                    },
+                    
+                    // 产品表单
+                    productForm: {
+                        name: '',
+                        product_code: '',
+                        category: '',
+                        store_id: 1,
+                        production_date: '',
+                        expiry_date: '',
+                        reminder_date: ''
+                    },
+                    
+                    // 数据
+                    stats: {
+                        total_products: 0,
+                        active_products: 0,
+                        expired_products: 0,
+                        expiring_soon: 0
+                    },
+                    products: [],
+                    expiringProducts: [],
+                    
+                    // 过滤器
+                    productFilters: {
+                        status: '',
+                        category: ''
+                    },
+                    
+                    // 图片上传
+                    productImageFile: null,
+                    labelImageFile: null,
+                    productImagePreview: null,
+                    labelImagePreview: null,
+                    ocrResult: null,
+                    
+                    // API基础URL
+                    baseURL: 'http://localhost:8000'
+                }
+            },
+            
+            mounted() {
+                this.checkAuth();
+            },
+            
+            methods: {
+                checkAuth() {
+                    const token = localStorage.getItem('token');
+                    if (token) {
+                        this.isLoggedIn = true;
+                        this.setupAxios();
+                        this.fetchStats();
+                        this.fetchProducts();
+                        this.fetchExpiringProducts();
+                    }
+                },
+                
+                setupAxios() {
+                    const token = localStorage.getItem('token');
+                    axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+                    axios.defaults.baseURL = this.baseURL;
+                },
+                
+                async login() {
+                    this.loading = true;
+                    try {
+                        const formData = new FormData();
+                        formData.append('username', this.loginForm.username);
+                        formData.append('password', this.loginForm.password);
+                        
+                        const response = await axios.post('/auth/token', formData);
+                        
+                        localStorage.setItem('token', response.data.access_token);
+                        this.isLoggedIn = true;
+                        this.setupAxios();
+                        this.fetchStats();
+                        this.fetchProducts();
+                        this.fetchExpiringProducts();
+                        
+                        ElMessage.success('登录成功');
+                    } catch (error) {
+                        ElMessage.error('登录失败: ' + (error.response?.data?.detail || error.message));
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                
+                logout() {
+                    localStorage.removeItem('token');
+                    this.isLoggedIn = false;
+                    this.activeTab = 'dashboard';
+                },
+                
+                handleTabSelect(key) {
+                    this.activeTab = key;
+                },
+                
+                async fetchStats() {
+                    try {
+                        const response = await axios.get('/stats');
+                        this.stats = response.data;
+                    } catch (error) {
+                        console.error('获取统计数据失败:', error);
+                    }
+                },
+                
+                async fetchProducts() {
+                    try {
+                        const params = {};
+                        if (this.productFilters.status) params.status = this.productFilters.status;
+                        if (this.productFilters.category) params.category = this.productFilters.category;
+                        
+                        const response = await axios.get('/products/', { params });
+                        this.products = response.data;
+                    } catch (error) {
+                        console.error('获取产品列表失败:', error);
+                    }
+                },
+                
+                async fetchExpiringProducts() {
+                    try {
+                        const response = await axios.get('/products/expiring/list');
+                        this.expiringProducts = response.data;
+                    } catch (error) {
+                        console.error('获取即将过期产品失败:', error);
+                    }
+                },
+                
+                async createProduct() {
+                    if (!this.productImageFile) {
+                        ElMessage.error('请选择产品图片');
+                        return;
+                    }
+                    
+                    this.loading = true;
+                    try {
+                        const formData = new FormData();
+                        formData.append('name', this.productForm.name);
+                        formData.append('product_code', this.productForm.product_code);
+                        formData.append('category', this.productForm.category);
+                        formData.append('store_id', this.productForm.store_id);
+                        formData.append('production_date', this.productForm.production_date);
+                        formData.append('expiry_date', this.productForm.expiry_date);
+                        if (this.productForm.reminder_date) {
+                            formData.append('reminder_date', this.productForm.reminder_date);
+                        }
+                        formData.append('product_image', this.productImageFile);
+                        if (this.labelImageFile) {
+                            formData.append('label_image', this.labelImageFile);
+                        }
+                        
+                        await axios.post('/products/', formData);
+                        ElMessage.success('产品创建成功');
+                        this.resetForm();
+                        this.fetchStats();
+                        this.fetchProducts();
+                    } catch (error) {
+                        ElMessage.error('产品创建失败: ' + (error.response?.data?.detail || error.message));
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                
+                async consumeProduct(productId) {
+                    try {
+                        await axios.post(`/products/${productId}/consume`);
+                        ElMessage.success('产品已标记为已消费');
+                        this.fetchStats();
+                        this.fetchProducts();
+                        this.fetchExpiringProducts();
+                    } catch (error) {
+                        ElMessage.error('操作失败: ' + (error.response?.data?.detail || error.message));
+                    }
+                },
+                
+                async deleteProduct(productId) {
+                    try {
+                        await axios.delete(`/products/${productId}`);
+                        ElMessage.success('产品已删除');
+                        this.fetchStats();
+                        this.fetchProducts();
+                        this.fetchExpiringProducts();
+                    } catch (error) {
+                        ElMessage.error('删除失败: ' + (error.response?.data?.detail || error.message));
+                    }
+                },
+                
+                handleProductImageChange(file) {
+                    this.productImageFile = file.raw;
+                    this.productImagePreview = URL.createObjectURL(file.raw);
+                },
+                
+                handleLabelImageChange(file) {
+                    this.labelImageFile = file.raw;
+                    this.labelImagePreview = URL.createObjectURL(file.raw);
+                },
+                
+                async performOCR() {
+                    if (!this.labelImageFile) {
+                        ElMessage.error('请先选择标签图片');
+                        return;
+                    }
+                    
+                    this.ocrLoading = true;
+                    try {
+                        const formData = new FormData();
+                        formData.append('file', this.labelImageFile);
+                        
+                        const response = await axios.post('/products/upload-image', formData);
+                        this.ocrResult = response.data;
+                        ElMessage.success('OCR识别完成');
+                    } catch (error) {
+                        ElMessage.error('OCR识别失败: ' + (error.response?.data?.detail || error.message));
+                    } finally {
+                        this.ocrLoading = false;
+                    }
+                },
+                
+                useOCRDate(type) {
+                    if (type === 'production' && this.ocrResult.production_date) {
+                        this.productForm.production_date = this.ocrResult.production_date;
+                    } else if (type === 'expiry' && this.ocrResult.expiry_date) {
+                        this.productForm.expiry_date = this.ocrResult.expiry_date;
+                    }
+                },
+                
+                resetForm() {
+                    this.productForm = {
+                        name: '',
+                        product_code: '',
+                        category: '',
+                        store_id: 1,
+                        production_date: '',
+                        expiry_date: '',
+                        reminder_date: ''
+                    };
+                    this.productImageFile = null;
+                    this.labelImageFile = null;
+                    this.productImagePreview = null;
+                    this.labelImagePreview = null;
+                    this.ocrResult = null;
+                },
+                
+                formatDate(dateString) {
+                    if (!dateString) return '';
+                    return new Date(dateString).toLocaleString('zh-CN');
+                },
+                
+                getStatusText(status) {
+                    const statusMap = {
+                        'active': '活跃',
+                        'expired': '已过期',
+                        'consumed': '已消费'
+                    };
+                    return statusMap[status] || status;
+                },
+                
+                getProductClass(product) {
+                    if (product.status === 'expired') return 'expired';
+                    if (product.status === 'active') {
+                        const now = new Date();
+                        const expiryDate = new Date(product.expiry_date);
+                        const timeDiff = expiryDate - now;
+                        const daysDiff = timeDiff / (1000 * 60 * 60 * 24);
+                        if (daysDiff <= 7) return 'expiring-soon';
+                        return 'active';
+                    }
+                    return '';
+                },
+                
+                viewProduct(product) {
+                    // 这里可以添加查看产品详情的逻辑
+                    console.log('查看产品:', product);
+                }
+            }
+        }).use(ElementPlus).mount('#app');
+    </script>
+</body>
+</html>
